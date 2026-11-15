@@ -94,6 +94,9 @@ def run_child(profile, phase):
         from jaegerbot.utils.exchange import PapierExchange
         start = float((settings.get('echtgeld') or {}).get('papier_startkapital', 100))
         exchange = PapierExchange(PAPIER_KONTO, start)
+        # SL/TP/Liquidation abrechnen und speichern -- auch ohne Position/Signal, damit konto.json jeden Lauf
+        # aktualisiert wird (Lebenszeichen fuer das Cockpit)
+        exchange.konto.abrechnen()
     else:
         exchange = Exchange(secrets['jaegerbot'][0])
     if not exchange.markets:

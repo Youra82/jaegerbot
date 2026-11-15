@@ -155,6 +155,17 @@ def main():
     a = p.parse_args()
     now = pd.Timestamp.now(tz='UTC')
     today = f"{now:%Y-%m-%d}"
+    # Nur ein Selbstcheck gleichzeitig: der master_runner startet ihn alle 15 Min im Hintergrund, ein Lauf kann
+    # laenger dauern -> ohne Sperre liefen zwei parallel (doppelter Bericht, sich stoerende Profil-Teile)
+    try:
+        import fcntl
+        os.makedirs(os.path.dirname(MARKER), exist_ok=True)
+        _lock = open(MARKER + '.lock', 'w')
+        fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except ImportError:
+        pass                                       # Windows (Desktop-Tests): keine Sperre
+    except OSError:
+        return                                     # anderer Selbstcheck laeuft noch
     if not a.force:
         if now.hour < SEND_HOUR:
             return
