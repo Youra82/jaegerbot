@@ -14,6 +14,13 @@ import subprocess
 
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(PROJECT_ROOT, 'src'))
+PAPIER_KONTO = os.path.join(PROJECT_ROOT, 'artifacts', 'papier', 'konto.json')
+
+
+def papier_modus(settings):
+    """settings.json "echtgeld": {"aktiv": false} -> Papierhandel mit echten Bitget-Kursen (kein Schluessel).
+    Fehlt der Eintrag, bleibt es beim Echtgeld-Betrieb. Wird bei jedem Cron-Lauf neu gelesen."""
+    return not bool((settings.get('echtgeld') or {}).get('aktiv', True))
 
 
 def start_background(script, log_name):
@@ -30,6 +37,33 @@ def load_json(name):
         return json.load(f)
 
 
+def melde_umschaltung(papier):
+    """Modus merken; bei einem Wechsel einmal per Telegram melden."""
+    pfad = os.path.join(PROJECT_ROOT, 'artifacts', 'modus.json')
+    neu = 'papier' if papier else 'echtgeld'
+    try:
+        alt = json.load(open(pfad, encoding='utf-8')).get('modus')
+    except (OSError, ValueError):
+        alt = None
+    if alt == neu:
+        return
+    os.makedirs(os.path.dirname(pfad), exist_ok=True)
+    json.dump({'modus': neu}, open(pfad, 'w', encoding='utf-8'))
+    if alt is None:
+        return
+    text = ("jaegerbot umgeschaltet auf ECHTGELD: ab jetzt echte Orders auf Bitget." if not papier else
+            "jaegerbot umgeschaltet auf PAPIER: keine echten Orders mehr. Laufende Echtgeld-Positionen behalten "
+            "SL/TP auf Bitget; ihr Zeitausstieg greift erst wieder nach dem Zurueckschalten.")
+    print(text)
+    try:
+        from jaegerbot.utils.telegram import send_message
+        tg = load_json('secret.json').get('telegram', {})
+        if tg.get('bot_token') and tg.get('chat_id'):
+            send_message(tg['bot_token'], tg['chat_id'], text)
+    except Exception:
+        pass
+
+
 def profiles_in(strategies):
     names = {s.get('profile', 'trend') for s in strategies if s.get('active', True)}
     return sorted(names, key=lambda p: (p != 'trend', p))
@@ -43,13 +77,25 @@ def run_child(profile, phase):
     from jaegerbot.utils.trade_manager import full_trade_cycle, strategy_key
     from jaegerbot.strategy.run import setup_logging, load_config
     assert tr.PROFILE == profile, f"Profil {tr.PROFILE} != {profile}"
-    live = load_json('settings.json')['live_trading_settings']
-    secrets = load_json('secret.json')
+    settings = load_json('settings.json')
+    live = settings['live_trading_settings']
+    papier = papier_modus(settings)
+    try:
+        secrets = load_json('secret.json')
+    except FileNotFoundError:
+        if not papier:
+            raise
+        secrets = {}
     telegram = secrets.get('telegram', {})
     team = sorted((s for s in live.get('active_strategies', [])
                    if s.get('active', True) and s.get('profile', 'trend') == profile),
                   key=lambda s: strategy_key(s['symbol'], s['timeframe']))
-    exchange = Exchange(secrets['jaegerbot'][0])
+    if papier:
+        from jaegerbot.utils.exchange import PapierExchange
+        start = float((settings.get('echtgeld') or {}).get('papier_startkapital', 100))
+        exchange = PapierExchange(PAPIER_KONTO, start)
+    else:
+        exchange = Exchange(secrets['jaegerbot'][0])
     if not exchange.markets:
         print(f"[{profile}] Fehler: Maerkte nicht geladen.")
         return
@@ -65,7 +111,7 @@ def run_child(profile, phase):
                              f"🚨 jaegerbot[{profile}] {s['symbol']} {s['timeframe']}: Fehler ({phase})\n{e}")
             except Exception:
                 pass
-    print(f"[{profile}] {phase}: {len(team)} Strategien")
+    print(f"[{profile}] {phase}: {len(team)} Strategien{' (PAPIER)' if papier else ''}")
 
 
 def main():
@@ -77,17 +123,23 @@ def main():
     print("=======================================================")
     start_background('auto_optimizer_scheduler.py', 'auto_optimizer_trigger.log')
     start_background('daily_self_check.py', 'daily_self_check.log')
-    secrets = load_json('secret.json')
-    if not secrets.get('jaegerbot'):
-        print("Fehler: Kein 'jaegerbot'-Account in secret.json.")
-        return
-    profiles = profiles_in(load_json('settings.json')['live_trading_settings'].get('active_strategies', []))
+    settings = load_json('settings.json')
+    papier = papier_modus(settings)
+    melde_umschaltung(papier)
+    if not papier:
+        secrets = load_json('secret.json')
+        if not secrets.get('jaegerbot'):
+            print("Fehler: Kein 'jaegerbot'-Account in secret.json.")
+            return
+    print(f"Modus: {'PAPIER (keine echten Orders, artifacts/papier/konto.json)' if papier else 'ECHTGELD'}")
+    profiles = profiles_in(settings['live_trading_settings'].get('active_strategies', []))
     if not profiles:
         print("Keine aktiven Strategien in settings.json.")
         return
     for phase in ('ausstiege', 'einstiege'):
         for profile in profiles:
-            env = {**os.environ, 'JAEGER_PROFILE': profile, 'PYTHONPATH': os.path.join(PROJECT_ROOT, 'src')}
+            env = {**os.environ, 'JAEGER_PROFILE': profile, 'PYTHONPATH': os.path.join(PROJECT_ROOT, 'src'),
+                   'JAEGER_PAPIER': '1' if papier else '0'}
             subprocess.run([sys.executable, os.path.abspath(__file__), '--child', profile, phase],
                            cwd=PROJECT_ROOT, env=env)
     print(f"Lauf fertig: Profile {', '.join(profiles)}.")

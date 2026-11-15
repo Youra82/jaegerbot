@@ -20,8 +20,11 @@ from jaegerbot.utils.data_check import check_candles
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 # je Profil eigene Zustaende (trend: artifacts/db, geohtf: artifacts/db_geohtf) -- Long und Short derselben Coin
 # duerfen sich keinen Zustand teilen
-STATE_DIR = tr.profile_dir(os.path.join(PROJECT_ROOT, 'artifacts', 'db'))
-BOT = 'jaegerbot' if tr.PROFILE == 'trend' else f'jaegerbot[{tr.PROFILE}]'
+# Papierhandel (settings.json echtgeld.aktiv = false, master_runner setzt JAEGER_PAPIER=1): eigener Zustand
+# (artifacts/db_papier...), damit Papier- und Echtgeld-Positionen sich nie vermischen
+PAPIER = os.environ.get('JAEGER_PAPIER') == '1'
+STATE_DIR = tr.profile_dir(os.path.join(PROJECT_ROOT, 'artifacts', 'db_papier' if PAPIER else 'db'))
+BOT = ('📝 PAPIER · ' if PAPIER else '') + ('jaegerbot' if tr.PROFILE == 'trend' else f'jaegerbot[{tr.PROFILE}]')
 MAX_SIGNAL_AGE = pd.Timedelta(minutes=20)
 FETCH_CANDLES = WARMUP_CANDLES + 300
 

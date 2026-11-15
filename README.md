@@ -222,6 +222,15 @@ Voraussetzungen: Konto im **Hedge-Modus**, mindestens **75–100 USDT**. Eröffn
 
 `./update.sh` behält `secret.json`, das live laufende Team und — falls der VPS selbst nachtrainiert hat — dessen neuere Modelle und Configs beider Seiten.
 
+**Papierhandel:** In `settings.json` `"echtgeld": {"aktiv": false}` setzen → keine echten Orders mehr. Der Bot
+handelt dieselben Signale auf einem Papierkonto mit echten Bitget-Kursen (öffentlich, **kein Schlüssel nötig**):
+Einstieg zum letzten Kurs ± 0,05 % Spread, 0,06 % Gebühr je Seite, SL/TP/Liquidation über 1m-Kerzen,
+Zeitausstieg wie live (`src/jaegerbot/utils/papier.py`). Konto in `artifacts/papier/konto.json`, eigene Zustände
+`artifacts/db_papier*` (Echtgeld bleibt in `artifacts/db*`). Der Schalter wird bei jedem Cron-Lauf neu gelesen,
+Telegram meldet den Wechsel und kennzeichnet Papier-Meldungen mit „📝 PAPIER“; der Selbstcheck vergleicht dann
+Papier-Trades mit dem Backtest. `update.sh` behält deine Einstellung, das **Cockpit** zeigt automatisch Papierkonto
+oder Bitget-Konto. `papier_startkapital` (Standard 100) legt das Startkapital fest.
+
 **Nützliche Befehle:**
 
 ```bash

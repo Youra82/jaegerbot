@@ -523,3 +523,68 @@ class Exchange:
         params = {**HEDGE_MODE, 'reduceOnly': True, 'marginMode': 'isolated', 'productType': 'USDT-FUTURES'}
         return self.exchange.create_order(symbol, 'market', close_side,
                                           float(self.exchange.amount_to_precision(symbol, amount)), params=params)
+
+
+class PapierExchange(Exchange):
+    """Papierhandel (settings.json "echtgeld": {"aktiv": false}): gleiche Schnittstelle wie Exchange, Kerzen und
+    Kurse oeffentlich von Bitget, Buchung im Papierkonto artifacts/papier/konto.json (utils/papier.py).
+    Es wird nie eine Order an Bitget geschickt -- kein Schluessel noetig."""
+    papier = True
+
+    def __init__(self, konto_pfad, start):
+        super().__init__({})
+        from jaegerbot.utils.papier import PapierKonto
+        self.konto = PapierKonto(konto_pfad, start, self.exchange)
+        self._lev = {}
+
+    def _ccxt_pos(self, p):
+        return {'symbol': p['symbol'], 'side': p['side'], 'contracts': p['qty'], 'entryPrice': p['entry'],
+                'initialMargin': p['margin'], 'leverage': p['lev'], 'liquidationPrice': p['liq'],
+                'stopLossPrice': p.get('sl'), 'takeProfitPrice': p.get('tp')}
+
+    def fetch_open_positions_strict(self, symbol=None):
+        self.konto.abrechnen()
+        return [self._ccxt_pos(p) for p in self.konto.positionen if symbol is None or p['symbol'] == symbol]
+
+    def fetch_open_positions(self, symbol):
+        return self.fetch_open_positions_strict(symbol)
+
+    def fetch_open_trigger_orders(self, symbol):
+        return []
+
+    def fetch_realized_equity_usdt(self):
+        self.konto.abrechnen()
+        return self.konto.realisiert()
+
+    def fetch_balance_usdt(self):
+        return self.konto.s['cash']
+
+    def set_margin_mode(self, symbol, mode='isolated'):
+        return True
+
+    def set_leverage(self, symbol, level=10):
+        self._lev[symbol] = int(level)
+        return True
+
+    def cancel_all_orders_for_symbol(self, symbol):
+        return 0
+
+    def cleanup_all_open_orders(self, symbol):
+        return 0
+
+    def place_market_order_with_tpsl(self, symbol, side, amount, sl_price, tp_price):
+        kurs = self.konto.kurs(symbol)
+        amt = float(self.exchange.amount_to_precision(symbol, amount))
+        p = self.konto.eroeffnen(symbol, 'long' if side == 'buy' else 'short', amt, kurs, self._lev.get(symbol, 1),
+                                 sl=float(self.exchange.price_to_precision(symbol, sl_price)),
+                                 tp=float(self.exchange.price_to_precision(symbol, tp_price)))
+        logger.info(f"PAPIER Market+TP/SL: {side.upper()} {amt} {symbol} @ {p['entry']:.6g} | SL {p['sl']} | TP {p['tp']}")
+        return {'id': f"papier-{p['opened_ms']}", 'average': p['entry'], 'filled': amt}
+
+    def close_position_market(self, symbol, side, amount):
+        p = self.konto.position(symbol, side)
+        if p is None:
+            return None
+        kurs = self.konto.kurs(symbol)
+        self.konto.schliessen(p, kurs, 'Zeit')
+        return {'id': 'papier-close', 'average': kurs}

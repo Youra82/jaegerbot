@@ -100,3 +100,5 @@ jaegerbot.lock
 /src/jaegerbot/strategy/configs_kv*/
 /artifacts/db_*/
 !/artifacts/models_mensch/
+/artifacts/papier/
+/artifacts/modus.json

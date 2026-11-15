@@ -86,6 +86,24 @@ def fetch_live(acc, since):
     return trades, open_pos, plans, equity
 
 
+def fetch_papier(since):
+    """Papiermodus: dieselben Strukturen wie fetch_live, aus artifacts/papier/konto.json (Positionen haben SL/TP
+    immer im Konto, daher keine Bitget-Positionen/Plaene fuer die Schutzpruefung)."""
+    try:
+        with open(os.path.join(PROJECT_ROOT, 'artifacts', 'papier', 'konto.json'), encoding='utf-8') as f:
+            k = json.load(f)
+    except (OSError, ValueError):
+        return [], [], [], 0.0
+    ms = lambda x: pd.Timestamp(int(x), unit='ms', tz='UTC')
+    sym = lambda s: s.replace('/USDT:USDT', 'USDT')
+    trades = [dict(symbol=sym(c['symbol']), side=c['side'], entry_time=ms(c['opened_ms']), exit_time=ms(c['closed_ms']),
+                   entry=c['entry'], exit=c['exit'], pnl=c['pnl']) for c in k['closed'] if ms(c['opened_ms']) >= since]
+    trades += [dict(symbol=sym(p['symbol']), side=p['side'], entry_time=ms(p['opened_ms']), exit_time=None,
+                    entry=p['entry'], exit=None, pnl=0.0) for p in k['positions'] if ms(p['opened_ms']) >= since]
+    equity = k['cash'] + sum(p['margin'] for p in k['positions'])
+    return trades, [], [], equity
+
+
 def positions_without_sl(open_pos, plans):
     """Wie fibot/stbot: SL = Schliess-Trigger auf der Verlustseite oder stopLossTriggerPrice."""
     flags = []
@@ -167,8 +185,17 @@ def main():
         n_bad += d['parity_bad']
 
     # 3 Live vs Backtest
-    acc, tg = _secrets()
-    live, open_pos, plans, equity = fetch_live(acc, since)
+    papier = not bool((s.get('echtgeld') or {}).get('aktiv', True))
+    if papier:
+        try:
+            tg = json.load(open(os.path.join(PROJECT_ROOT, 'secret.json'), encoding='utf-8')).get('telegram', {})
+        except (OSError, ValueError):
+            tg = {}
+        live, open_pos, plans, equity = fetch_papier(since)
+        lines[0] += " · 📝 PAPIER"
+    else:
+        acc, tg = _secrets()
+        live, open_pos, plans, equity = fetch_live(acc, since)
     sim = run_portfolio([], max(equity, 1.0), lt['risk_per_trade_pct'], lt['max_open_positions'],
                         lt['max_leverage'], events=events)
     st = sim['trades']
@@ -207,7 +234,7 @@ def main():
     claimed = set()
     for x in team:
         prof = x.get('profile', 'trend')
-        sdir = os.path.join(PROJECT_ROOT, 'artifacts', 'db' + ('' if prof == 'trend' else f'_{prof}'))
+        sdir = os.path.join(PROJECT_ROOT, 'artifacts', ('db_papier' if papier else 'db') + ('' if prof == 'trend' else f'_{prof}'))
         try:
             with open(os.path.join(sdir, f"state_{strategy_key(x['symbol'], x['timeframe'])}.json"), encoding='utf-8') as f:
                 if json.load(f).get('position'):

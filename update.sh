@@ -54,6 +54,10 @@ for cdir, mdir in (('configs', 'models'), ('configs_mensch', 'models_mensch')):
 old_path = os.path.join(tmp, 'settings.json')
 if os.path.exists(old_path):
     old, new = json.load(open(old_path, encoding='utf-8')), json.load(open('settings.json', encoding='utf-8'))
+    if 'echtgeld' in old:                       # Papier/Echtgeld-Schalter des Nutzers behalten
+        new['echtgeld'] = old['echtgeld']
+        json.dump(new, open('settings.json', 'w', encoding='utf-8'), indent=2, ensure_ascii=False)
+        print(f"   Modus beibehalten: {'Echtgeld' if old['echtgeld'].get('aktiv', True) else 'Papier'}")
     o, n = old.get('live_trading_settings', {}), new.get('live_trading_settings', {})
     # nur v5-Teams uebernehmen (v4-Team hatte use_macd_filter)
     if o.get('active_strategies') and not any('use_macd_filter' in s for s in o['active_strategies']):
