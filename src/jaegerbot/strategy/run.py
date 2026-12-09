@@ -17,7 +17,7 @@ from jaegerbot.strategy import trade_rules as tr
 
 
 def setup_logging(symbol, timeframe):
-    key = strategy_key(symbol, timeframe) + ('' if tr.PROFILE == 'trend' else f'_{tr.PROFILE}')
+    key = strategy_key(symbol, timeframe) + ('' if tr.PROFILE == 'trend' else f'_{tr.PROFILE}')         + ('_zwilling' if os.environ.get('JAEGER_ZWILLING') == '1' else '')   # Papier-Zwilling: eigene Logdatei
     os.makedirs(os.path.join(PROJECT_ROOT, 'logs'), exist_ok=True)
     logger = logging.getLogger(f'jaegerbot_{key}')
     logger.setLevel(logging.INFO)

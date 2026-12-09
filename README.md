@@ -222,6 +222,10 @@ Voraussetzungen: Konto im **Hedge-Modus**, mindestens **75–100 USDT**. Eröffn
 
 `./update.sh` behält `secret.json`, das live laufende Team und — falls der VPS selbst nachtrainiert hat — dessen neuere Modelle und Configs beider Seiten.
 
+**Kontroll-Zwilling:** Mit `"echtgeld": {"aktiv": true, "zwilling": true}` laufen nach jedem Echtgeld-Lauf dieselben
+Profile zusätzlich auf Papier (`artifacts/papier`, `artifacts/db_papier*`, Logs `logs/*_zwilling.log`), ohne Telegram.
+Das Cockpit zeigt ihn als `jaegerbot-zwilling`. Fehlt `zwilling`, ist er aus.
+
 **Papierhandel:** In `settings.json` `"echtgeld": {"aktiv": false}` setzen → keine echten Orders mehr. Der Bot
 handelt dieselben Signale auf einem Papierkonto mit echten Bitget-Kursen (öffentlich, **kein Schlüssel nötig**):
 Einstieg zum letzten Kurs ± 0,05 % Spread, 0,06 % Gebühr je Seite, SL/TP/Liquidation über 1m-Kerzen,

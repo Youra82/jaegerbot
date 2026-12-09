@@ -23,6 +23,12 @@ def papier_modus(settings):
     return not bool((settings.get('echtgeld') or {}).get('aktiv', True))
 
 
+def zwilling_modus(settings):
+    """Echtgeld mit Papier-Zwilling: "echtgeld": {"aktiv": true, "zwilling": true}. Nach dem Echtgeld-Lauf laufen
+    dieselben Profile/Phasen noch einmal auf Papier (artifacts/papier, db_papier), ohne Telegram."""
+    return not papier_modus(settings) and (settings.get('echtgeld') or {}).get('zwilling') is True
+
+
 def start_background(script, log_name):
     path = os.path.join(PROJECT_ROOT, script)
     if not os.path.exists(path):
@@ -79,14 +85,17 @@ def run_child(profile, phase):
     assert tr.PROFILE == profile, f"Profil {tr.PROFILE} != {profile}"
     settings = load_json('settings.json')
     live = settings['live_trading_settings']
-    papier = papier_modus(settings)
+    # Modus kommt vom Elternprozess (JAEGER_PAPIER) -- er muss zu trade_manager.PAPIER passen; der Zwilling ist ein
+    # Papierlauf, obwohl settings.json auf Echtgeld steht
+    papier = os.environ.get('JAEGER_PAPIER') == '1' if os.environ.get('JAEGER_PAPIER') in ('0', '1')         else papier_modus(settings)
+    zwilling = papier and os.environ.get('JAEGER_ZWILLING') == '1'
     try:
         secrets = load_json('secret.json')
     except FileNotFoundError:
         if not papier:
             raise
         secrets = {}
-    telegram = secrets.get('telegram', {})
+    telegram = {} if zwilling else secrets.get('telegram', {})
     team = sorted((s for s in live.get('active_strategies', [])
                    if s.get('active', True) and s.get('profile', 'trend') == profile),
                   key=lambda s: strategy_key(s['symbol'], s['timeframe']))
@@ -114,7 +123,7 @@ def run_child(profile, phase):
                              f"🚨 jaegerbot[{profile}] {s['symbol']} {s['timeframe']}: Fehler ({phase})\n{e}")
             except Exception:
                 pass
-    print(f"[{profile}] {phase}: {len(team)} Strategien{' (PAPIER)' if papier else ''}")
+    print(f"[{profile}] {phase}: {len(team)} Strategien{' (ZWILLING, Papier)' if zwilling else ' (PAPIER)' if papier else ''}")
 
 
 def main():
@@ -146,6 +155,19 @@ def main():
             subprocess.run([sys.executable, os.path.abspath(__file__), '--child', profile, phase],
                            cwd=PROJECT_ROOT, env=env)
     print(f"Lauf fertig: Profile {', '.join(profiles)}.")
+    if zwilling_modus(settings):
+        # Zwilling nach dem Echtgeld-Lauf: eigene Kindprozesse mit JAEGER_PAPIER=1 -> Papierkonto + db_papier
+        print("Zwilling: dieselben Profile auf Papier (artifacts/papier/konto.json), ohne Telegram.")
+        for phase in ('ausstiege', 'einstiege'):
+            for profile in profiles:
+                env = {**os.environ, 'JAEGER_PROFILE': profile, 'PYTHONPATH': os.path.join(PROJECT_ROOT, 'src'),
+                       'JAEGER_PAPIER': '1', 'JAEGER_ZWILLING': '1'}
+                try:
+                    subprocess.run([sys.executable, os.path.abspath(__file__), '--child', profile, phase],
+                                   cwd=PROJECT_ROOT, env=env, timeout=600)
+                except Exception as e:
+                    print(f"Zwilling {profile}/{phase} Fehler: {e}")
+        print("Zwilling fertig.")
 
 
 if __name__ == '__main__':
