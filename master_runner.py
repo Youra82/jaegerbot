@@ -11,6 +11,9 @@ import os
 import sys
 import json
 import subprocess
+import time
+
+LAUF_START = time.time()   # Zeitbudget des Zwillings (naechster Lauf in 15 min)
 
 PROJECT_ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(PROJECT_ROOT, 'src'))
@@ -22,6 +25,46 @@ def papier_modus(settings):
     Fehlt der Eintrag, bleibt es beim Echtgeld-Betrieb. Wird bei jedem Cron-Lauf neu gelesen."""
     return not bool((settings.get('echtgeld') or {}).get('aktiv', True))
 
+
+
+def _speicher_frei_mb():
+    """MemAvailable in MB (Linux); None, wenn unbekannt (dann keine Bremse)."""
+    try:
+        with open('/proc/meminfo') as f:
+            for z in f:
+                if z.startswith('MemAvailable:'):
+                    return int(z.split()[1]) // 1024
+    except Exception:
+        return None
+    return None
+
+
+def _speicher_abwarten(frist, mindest_mb=1000):
+    """Zwilling: erst starten, wenn genug Speicher frei ist; hoechstens bis zur Frist (Unix-Zeit) warten."""
+    while True:
+        frei = _speicher_frei_mb()
+        if frei is None or frei >= mindest_mb:
+            return True
+        if time.time() >= frist:
+            return False
+        time.sleep(10)
+
+def _optimierung_laeuft(max_alter_h=12):
+    """Name des Bots, dessen Optimierung gerade laeuft, sonst None. Sucht in allen Bot-Ordnern neben diesem (bis 3
+    Ebenen tief, ohne versteckte Ordner wie .venv) nach frischen Marken ".*_in_progress" -- erkennt so auch neu
+    hinzugekommene Bots. Aelter als 12 h = Rest eines abgebrochenen Laufs (z. B. OOM), zaehlt nicht. Laeuft eine
+    Optimierung, setzt die Zwillingsrunde aus: Optimierer und Zwillinge sollen den MiniPC nie gleichzeitig belasten."""
+    import glob
+    import time as _t
+    basis = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for muster in ('*', '*/*', '*/*/*'):
+        for p in glob.glob(os.path.join(basis, muster, '.*_in_progress')):
+            try:
+                if _t.time() - os.path.getmtime(p) < max_alter_h * 3600:
+                    return os.path.relpath(p, basis).split(os.sep)[0]
+            except OSError:
+                pass
+    return None
 
 def zwilling_modus(settings):
     """Echtgeld mit Papier-Zwilling: "echtgeld": {"aktiv": true, "zwilling": true}. Nach dem Echtgeld-Lauf laufen
@@ -158,13 +201,22 @@ def main():
     if zwilling_modus(settings):
         # Zwilling nach dem Echtgeld-Lauf: eigene Kindprozesse mit JAEGER_PAPIER=1 -> Papierkonto + db_papier
         print("Zwilling: dieselben Profile auf Papier (artifacts/papier/konto.json), ohne Telegram.")
-        for phase in ('ausstiege', 'einstiege'):
+        # nicht waehrend einer Optimierung, nur bei genug Speicher, und mit Zeitbudget: der naechste Echtgeld-Lauf
+        # (gleiche Sperre jaegerbot.lock, alle 15 min) darf nie warten muessen (MiniPC-OOM 09.12.)
+        frist = LAUF_START + 11 * 60
+        opt = _optimierung_laeuft()
+        if opt:
+            print(f"Zwilling: Optimierung von {opt} laeuft -- Zwillingsrunde ausgesetzt.")
+        for phase in (() if opt else ('ausstiege', 'einstiege')):
             for profile in profiles:
+                if time.time() >= frist or not _speicher_abwarten(frist):
+                    print(f"Zwilling {profile}/{phase}: Zeitbudget/Speicher erschoepft -- ausgelassen.")
+                    continue
                 env = {**os.environ, 'JAEGER_PROFILE': profile, 'PYTHONPATH': os.path.join(PROJECT_ROOT, 'src'),
                        'JAEGER_PAPIER': '1', 'JAEGER_ZWILLING': '1'}
                 try:
                     subprocess.run([sys.executable, os.path.abspath(__file__), '--child', profile, phase],
-                                   cwd=PROJECT_ROOT, env=env, timeout=600)
+                                   cwd=PROJECT_ROOT, env=env, timeout=max(30, min(600, frist - time.time())))
                 except Exception as e:
                     print(f"Zwilling {profile}/{phase} Fehler: {e}")
         print("Zwilling fertig.")
